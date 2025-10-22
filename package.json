@@ -1,0 +1,56 @@
+{
+  "name": "google-calendar-client",
+  "version": "1.0.0",
+  "description": "Simple, type-safe TypeScript client for Google Calendar API with automatic OAuth2 token refresh and batch operations",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "prepublishOnly": "npm run build",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [
+    "google-calendar",
+    "calendar-api",
+    "oauth2",
+    "calendar-events",
+    "google-api",
+    "typescript",
+    "google-meet",
+    "calendar-sync",
+    "batch-operations",
+    "event-management",
+    "calendar-integration",
+    "recurring-events",
+    "google-workspace",
+    "calendar-search",
+    "event-filtering"
+  ],
+  "author": {
+    "name": "Your Name",
+    "email": "your.email@example.com",
+    "url": "https://yourwebsite.com"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "API_REFERENCE.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/your-username/google-calendar-client.git"
+  },
+  "engines": {
+    "node": ">=16.0.0"
+  },
+  "homepage": "https://github.com/your-org/google-calendar-client#readme",
+  "bugs": {
+    "url": "https://github.com/your-org/google-calendar-client/issues"
+  }
+}
+
