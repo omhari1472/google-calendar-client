@@ -377,7 +377,7 @@ console.log(`Imported ${result.successCount} events`);
 ## Documentation
 
 - **[API_REFERENCE.md](./API_REFERENCE.md)** - Complete parameter reference and advanced options
-- **[GitHub](https://github.com/your-org/google-calendar-client)** - Source code and issues
+- **[GitHub](https://github.com/omhari1472/google-calendar-client)** - Source code and issues
 
 ## License
 
@@ -386,4 +386,4 @@ MIT
 ## Support
 
 - 📖 Documentation: [API_REFERENCE.md](./API_REFERENCE.md)
-- 🐛 Issues: [GitHub Issues](https://github.com/your-org/google-calendar-client/issues)
+- 🐛 Issues: [GitHub Issues](https://github.com/omhari1472/google-calendar-client/issues)

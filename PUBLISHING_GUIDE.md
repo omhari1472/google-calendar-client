@@ -26,11 +26,11 @@ Complete guide to publish `google-calendar-client` to NPM.
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/your-username/google-calendar-client.git"
+    "url": "https://github.com/omhari1472/google-calendar-client.git"
   },
-  "homepage": "https://github.com/your-username/google-calendar-client#readme",
+  "homepage": "https://github.com/omhari1472/google-calendar-client#readme",
   "bugs": {
-    "url": "https://github.com/your-username/google-calendar-client/issues"
+    "url": "https://github.com/omhari1472/google-calendar-client/issues"
   }
 }
 ```
@@ -45,7 +45,7 @@ git add .
 git commit -m "Initial commit: Google Calendar Client v1.0.0"
 
 # Create repo on GitHub, then:
-git remote add origin https://github.com/your-username/google-calendar-client.git
+git remote add origin https://github.com/omhari1472/google-calendar-client.git
 git branch -M main
 git push -u origin main
 ```
@@ -234,7 +234,7 @@ OAuth2 token refresh and batch operations.
 
 **Links:**
 - NPM: https://www.npmjs.com/package/google-calendar-client
-- GitHub: https://github.com/your-username/google-calendar-client
+- GitHub: https://github.com/omhari1472/google-calendar-client
 - Documentation: [View Docs]
 ```
 
@@ -325,7 +325,7 @@ When you create your GitHub repo, add topics:
 npm search google-calendar-client
 
 # If taken, try:
-# - @your-username/google-calendar-client (scoped)
+# - @omhari1472/google-calendar-client (scoped)
 # - google-cal-client
 # - gcal-typescript-client
 # - easy-google-calendar
