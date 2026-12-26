@@ -1,6 +1,8 @@
 export { GoogleCalendarAPI } from './calendar';
+export { GoogleCalendarError } from './errors';
 export type {
     ApiResponse,
+    AuthUrlOptions,
     BatchCreateEventPayload,
     BatchDeleteEventPayload,
     BatchOperationResult,

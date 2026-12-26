@@ -500,3 +500,43 @@ if (result.token) {
 6. **Use syncToken** for efficient incremental updates
 7. **Specify timezone** explicitly to avoid confusion
 
+
+---
+
+## Added in 1.1.0
+
+### `getAuthUrl(options): string`
+
+Builds the Google sign-in URL.
+
+| Option | Type | Default | Meaning |
+|---|---|---|---|
+| `redirectUri` | `string` | required | Where Google sends the user back to |
+| `scopes` | `string[]` | full calendar access | OAuth scopes to request |
+| `state` | `string` | none | Returned unchanged on the redirect |
+| `accessType` | `'offline' \| 'online'` | `'offline'` | `offline` returns a refresh token |
+| `prompt` | `'consent' \| 'select_account' \| 'none'` | `'consent'` | `consent` returns a refresh token every time |
+| `loginHint` | `string` | none | Pre-fills the account chooser |
+
+### `calendarId`
+
+`createEvent`, `getEvent`, `updateEvent` and `deleteEvent` accept an optional `calendarId`. It defaults to `'primary'`.
+
+### Client config: `fetch`
+
+`new GoogleCalendarAPI({ clientId, clientSecret, fetch })` uses the given `fetch` instead of the global one.
+
+### `GoogleCalendarError`
+
+Thrown by every method on failure. Extends `Error`.
+
+| Property | Type | Meaning |
+|---|---|---|
+| `status` | `number \| undefined` | HTTP status from Google |
+| `reason` | `string \| undefined` | Google's reason, such as `notFound` or `invalid_grant` |
+| `details` | `unknown` | The parsed error body |
+| `needsReauth` | `boolean` | `true` when the user must sign in again |
+
+### `updateEvent` behaviour
+
+`updateEvent` sends a partial update. Fields you do not pass are left unchanged. `startEpoch` and `endEpoch` can be given independently.

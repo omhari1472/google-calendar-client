@@ -1,6 +1,26 @@
 export interface GoogleCalendarConfig {
   clientId: string;
   clientSecret: string;
+  /**
+   * A fetch implementation to use instead of the global one. Useful on
+   * runtimes without a global `fetch`, behind a proxy, or in tests.
+   */
+  fetch?: typeof fetch;
+}
+
+export interface AuthUrlOptions {
+  /** Where Google sends the user back to. Must match one registered on the OAuth client. */
+  redirectUri: string;
+  /** Defaults to full calendar access. */
+  scopes?: string[];
+  /** Returned to you unchanged on the redirect. Use it to guard against forged requests. */
+  state?: string;
+  /** `offline` (the default) is what gets you a refresh token. */
+  accessType?: 'offline' | 'online';
+  /** `consent` (the default) makes Google return a refresh token every time. */
+  prompt?: 'consent' | 'select_account' | 'none';
+  /** Pre-fills the account chooser with this email address. */
+  loginHint?: string;
 }
 
 export interface TokenResponse {
@@ -151,6 +171,8 @@ export interface CreateEventPayload {
   endEpoch: number;
   accessToken: string;
   refreshToken: string;
+  /** Which calendar to use. Defaults to the user's primary calendar. */
+  calendarId?: string;
 
   // Optional - Basic Info
   description?: string;
@@ -205,6 +227,8 @@ export interface UpdateEventPayload {
   eventId: string;
   accessToken: string;
   refreshToken: string;
+  /** Which calendar to use. Defaults to the user's primary calendar. */
+  calendarId?: string;
 
   // Optional - Basic Info (at least one should be provided)
   title?: string;
@@ -265,6 +289,8 @@ export interface DeleteEventPayload {
   eventId: string;
   accessToken: string;
   refreshToken: string;
+  /** Which calendar to use. Defaults to the user's primary calendar. */
+  calendarId?: string;
   sendUpdates?: 'all' | 'externalOnly' | 'none';
 }
 
@@ -272,6 +298,8 @@ export interface GetEventPayload {
   eventId: string;
   accessToken: string;
   refreshToken: string;
+  /** Which calendar to use. Defaults to the user's primary calendar. */
+  calendarId?: string;
   timeZone?: string;
   maxAttendees?: number;
   alwaysIncludeEmail?: boolean;

@@ -7,6 +7,7 @@ import type {
     CreateEventPayload,
     DeleteEventPayload,
     ExchangeCodePayload,
+    AuthUrlOptions,
     GetEventPayload,
     GoogleCalendarConfig,
     ListEventsPayload,
@@ -15,15 +16,47 @@ import type {
     TokenResponse,
     UpdateEventPayload,
 } from './types';
-import { generateUuid, getISODateStringFromEpoch } from './utils';
+import { GoogleCalendarError, withContext } from './errors';
+import { generateUuid, getISODateStringFromEpoch, pathId } from './utils';
+
+const API = 'https://www.googleapis.com/calendar/v3';
+const TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
+const DEFAULT_SCOPE = 'https://www.googleapis.com/auth/calendar';
 
 export class GoogleCalendarAPI {
 	private clientId: string;
 	private clientSecret: string;
+	private fetch: typeof fetch;
 
 	constructor(config: GoogleCalendarConfig) {
 		this.clientId = config.clientId;
 		this.clientSecret = config.clientSecret;
+		const impl = config.fetch ?? (globalThis as { fetch?: typeof fetch }).fetch;
+		if (!impl) {
+			throw new GoogleCalendarError('No fetch implementation found. Use Node.js 18 or newer, or pass `fetch` in the config.');
+		}
+		this.fetch = impl.bind(globalThis) as typeof fetch;
+	}
+
+	/**
+	 * Build the Google sign-in URL to send a user to. After they approve,
+	 * Google redirects to `redirectUri` with a `code` for `exchangeAuthCode`.
+	 */
+	getAuthUrl(options: AuthUrlOptions): string {
+		const scopes = options.scopes && options.scopes.length > 0 ? options.scopes : [DEFAULT_SCOPE];
+		const params = new URLSearchParams({
+			client_id: this.clientId,
+			redirect_uri: options.redirectUri,
+			response_type: 'code',
+			scope: scopes.join(' '),
+			// offline + consent is what makes Google return a refresh token.
+			access_type: options.accessType ?? 'offline',
+			prompt: options.prompt ?? 'consent',
+		});
+		if (options.state) params.set('state', options.state);
+		if (options.loginHint) params.set('login_hint', options.loginHint);
+		return `${AUTH_URL}?${params.toString()}`;
 	}
 
 	/**
@@ -31,7 +64,7 @@ export class GoogleCalendarAPI {
 	 */
 	async exchangeAuthCode(payload: ExchangeCodePayload): Promise<TokenResponse> {
 		try {
-			const response = await fetch('https://oauth2.googleapis.com/token', {
+			const response = await this.fetch(TOKEN_URL, {
 				method: 'POST',
 				headers: {
 					'Content-Type': 'application/x-www-form-urlencoded',
@@ -45,15 +78,19 @@ export class GoogleCalendarAPI {
 				}),
 			});
 
-			const result: any = await response.json();
+			const result: any = await response.json().catch(() => null);
 
-			if (result.error) {
-				throw new Error(`OAuth Error: ${result.error_description || result.error}`);
+			if (!response.ok || !result || result.error) {
+				throw new GoogleCalendarError(`OAuth Error: ${result?.error_description || result?.error || `status ${response.status}`}`, {
+					status: response.status,
+					reason: result?.error,
+					details: result,
+				});
 			}
 
 			return result as TokenResponse;
 		} catch (error) {
-			throw new Error(`Failed to exchange auth code: ${error instanceof Error ? error.message : 'Unknown error'}`);
+			throw withContext('Failed to exchange auth code', error);
 		}
 	}
 
@@ -144,7 +181,7 @@ export class GoogleCalendarAPI {
 			if (payload.maxAttendees) queryParams.set('maxAttendees', String(payload.maxAttendees));
 			if (payload.supportsAttachments) queryParams.set('supportsAttachments', 'true');
 
-			const apiUrl = `https://www.googleapis.com/calendar/v3/calendars/primary/events?${queryParams.toString()}`;
+			const apiUrl = `${API}/calendars/${pathId(payload.calendarId || 'primary')}/events?${queryParams.toString()}`;
 
 			const response = await this.makeApiCallWithAutoRefresh({
 				apiUrl,
@@ -155,12 +192,12 @@ export class GoogleCalendarAPI {
 			});
 
 			if (!response || !response.event) {
-				throw new Error('Unauthorized calendar access. Try reconnecting your Google Calendar.');
+				throw new GoogleCalendarError('Unauthorized calendar access. Try reconnecting your Google Calendar.');
 			}
 
 			return response;
 		} catch (error) {
-			throw new Error(`Failed to create Google Calendar event: ${error instanceof Error ? error.message : 'Unknown error'}`);
+			throw withContext('Failed to create Google Calendar event', error);
 		}
 	}
 
@@ -177,17 +214,13 @@ export class GoogleCalendarAPI {
 			if (payload.location !== undefined) event.location = payload.location;
 			if (payload.colorId) event.colorId = payload.colorId;
 
-			// Time updates
-			if (payload.startEpoch && payload.endEpoch) {
-				const timeZone = payload.timeZone || 'UTC';
-				event.start = {
-					dateTime: getISODateStringFromEpoch(payload.startEpoch),
-					timeZone: timeZone,
-				};
-				event.end = {
-					dateTime: getISODateStringFromEpoch(payload.endEpoch),
-					timeZone: timeZone,
-				};
+			// Time updates: either end can move on its own.
+			const timeZone = payload.timeZone || 'UTC';
+			if (payload.startEpoch !== undefined) {
+				event.start = { dateTime: getISODateStringFromEpoch(payload.startEpoch), timeZone };
+			}
+			if (payload.endEpoch !== undefined) {
+				event.end = { dateTime: getISODateStringFromEpoch(payload.endEpoch), timeZone };
 			}
 
 			// Attendees
@@ -229,17 +262,19 @@ export class GoogleCalendarAPI {
 			if (payload.maxAttendees) queryParams.set('maxAttendees', String(payload.maxAttendees));
 			if (payload.supportsAttachments) queryParams.set('supportsAttachments', 'true');
 
-			const apiUrl = `https://www.googleapis.com/calendar/v3/calendars/primary/events/${payload.eventId}?${queryParams.toString()}`;
+			const apiUrl = `${API}/calendars/${pathId(payload.calendarId || 'primary')}/events/${pathId(payload.eventId)}?${queryParams.toString()}`;
 
 			return await this.makeApiCallWithAutoRefresh({
 				apiUrl,
 				accessToken: payload.accessToken,
 				refreshToken: payload.refreshToken,
 				data: event,
-				method: 'PUT',
+				// PATCH changes only the fields sent. PUT would replace the whole event
+				// and wipe everything this call did not mention.
+				method: 'PATCH',
 			});
 		} catch (error) {
-			throw new Error(`Failed to update Google Calendar event: ${error instanceof Error ? error.message : 'Unknown error'}`);
+			throw withContext('Failed to update Google Calendar event', error);
 		}
 	}
 
@@ -251,7 +286,7 @@ export class GoogleCalendarAPI {
 			const queryParams = new URLSearchParams();
 			queryParams.set('sendUpdates', payload.sendUpdates ?? 'all');
 
-			const apiUrl = `https://www.googleapis.com/calendar/v3/calendars/primary/events/${payload.eventId}?${queryParams.toString()}`;
+			const apiUrl = `${API}/calendars/${pathId(payload.calendarId || 'primary')}/events/${pathId(payload.eventId)}?${queryParams.toString()}`;
 
 			return await this.makeApiCallWithAutoRefresh({
 				apiUrl,
@@ -260,7 +295,7 @@ export class GoogleCalendarAPI {
 				method: 'DELETE',
 			});
 		} catch (error) {
-			throw new Error(`Failed to delete Google Calendar event: ${error instanceof Error ? error.message : 'Unknown error'}`);
+			throw withContext('Failed to delete Google Calendar event', error);
 		}
 	}
 
@@ -274,7 +309,7 @@ export class GoogleCalendarAPI {
 			if (payload.maxAttendees) queryParams.set('maxAttendees', String(payload.maxAttendees));
 			if (payload.alwaysIncludeEmail) queryParams.set('alwaysIncludeEmail', 'true');
 
-			const apiUrl = `https://www.googleapis.com/calendar/v3/calendars/primary/events/${payload.eventId}?${queryParams.toString()}`;
+			const apiUrl = `${API}/calendars/${pathId(payload.calendarId || 'primary')}/events/${pathId(payload.eventId)}?${queryParams.toString()}`;
 
 			return await this.makeApiCallWithAutoRefresh({
 				apiUrl,
@@ -283,7 +318,7 @@ export class GoogleCalendarAPI {
 				method: 'GET',
 			});
 		} catch (error) {
-			throw new Error(`Failed to get Google Calendar event: ${error instanceof Error ? error.message : 'Unknown error'}`);
+			throw withContext('Failed to get Google Calendar event', error);
 		}
 	}
 
@@ -296,10 +331,10 @@ export class GoogleCalendarAPI {
 			const queryParams = new URLSearchParams();
 
 			// Time range filters
-			if (payload.timeMin) {
+			if (payload.timeMin !== undefined) {
 				queryParams.set('timeMin', getISODateStringFromEpoch(payload.timeMin));
 			}
-			if (payload.timeMax) {
+			if (payload.timeMax !== undefined) {
 				queryParams.set('timeMax', getISODateStringFromEpoch(payload.timeMax));
 			}
 
@@ -310,7 +345,7 @@ export class GoogleCalendarAPI {
 			if (payload.showHiddenInvitations !== undefined)
 				queryParams.set('showHiddenInvitations', String(payload.showHiddenInvitations));
 			if (payload.singleEvents !== undefined) queryParams.set('singleEvents', String(payload.singleEvents));
-			if (payload.updatedMin) {
+			if (payload.updatedMin !== undefined) {
 				queryParams.set('updatedMin', getISODateStringFromEpoch(payload.updatedMin));
 			}
 
@@ -331,7 +366,7 @@ export class GoogleCalendarAPI {
 			// Sync options
 			if (payload.syncToken) queryParams.set('syncToken', payload.syncToken);
 
-			const apiUrl = `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events?${queryParams.toString()}`;
+			const apiUrl = `${API}/calendars/${pathId(calendarId)}/events?${queryParams.toString()}`;
 
 			const response = await this.makeApiCallWithAutoRefresh({
 				apiUrl,
@@ -353,7 +388,7 @@ export class GoogleCalendarAPI {
 				timeZone: data?.timeZone,
 			};
 		} catch (error) {
-			throw new Error(`Failed to list Google Calendar events: ${error instanceof Error ? error.message : 'Unknown error'}`);
+			throw withContext('Failed to list Google Calendar events', error);
 		}
 	}
 
@@ -366,7 +401,7 @@ export class GoogleCalendarAPI {
 			queryParams.set('destination', payload.destinationCalendarId);
 			if (payload.sendUpdates) queryParams.set('sendUpdates', payload.sendUpdates);
 
-			const apiUrl = `https://www.googleapis.com/calendar/v3/calendars/${payload.sourceCalendarId}/events/${payload.eventId}/move?${queryParams.toString()}`;
+			const apiUrl = `${API}/calendars/${pathId(payload.sourceCalendarId)}/events/${pathId(payload.eventId)}/move?${queryParams.toString()}`;
 
 			const response = await this.makeApiCallWithAutoRefresh({
 				apiUrl,
@@ -376,12 +411,12 @@ export class GoogleCalendarAPI {
 			});
 
 			if (!response || !response.event || !response.event.id) {
-				throw new Error('Failed to move event. Unauthorized access or invalid request.');
+				throw new GoogleCalendarError('Failed to move event. Unauthorized access or invalid request.');
 			}
 
 			return response;
 		} catch (error) {
-			throw new Error(`Failed to move event in Google Calendar: ${error instanceof Error ? error.message : 'Unknown error'}`);
+			throw withContext('Failed to move event in Google Calendar', error);
 		}
 	}
 
@@ -399,13 +434,22 @@ export class GoogleCalendarAPI {
 	async batchOperations(payload: BatchOperationsPayload): Promise<BatchOperationsResponse> {
 		const results: BatchOperationResult[] = [];
 		let tokenResponse: TokenResponse | undefined;
+		// Once one call refreshes the token, the rest reuse it instead of each
+		// hitting a 401 and refreshing again.
+		let accessToken = payload.accessToken;
+		const remember = (token?: TokenResponse) => {
+			if (token) {
+				tokenResponse = token;
+				accessToken = token.access_token;
+			}
+		};
 
 		for (const operation of payload.operations) {
 			try {
 				if (operation.type === 'create') {
 					const result = await this.createEvent({
 						...operation.data,
-						accessToken: payload.accessToken,
+						accessToken,
 						refreshToken: payload.refreshToken,
 					});
 
@@ -416,14 +460,11 @@ export class GoogleCalendarAPI {
 						event: result.event as CalendarEvent,
 					});
 
-					// Store the latest token if refreshed
-					if (result.token) {
-						tokenResponse = result.token;
-					}
+					remember(result.token);
 				} else if (operation.type === 'update') {
 					const result = await this.updateEvent({
 						...operation.data,
-						accessToken: payload.accessToken,
+						accessToken,
 						refreshToken: payload.refreshToken,
 					});
 
@@ -434,13 +475,11 @@ export class GoogleCalendarAPI {
 						event: result.event as CalendarEvent,
 					});
 
-					if (result.token) {
-						tokenResponse = result.token;
-					}
+					remember(result.token);
 				} else if (operation.type === 'delete') {
-					await this.deleteEvent({
+					const result = await this.deleteEvent({
 						...operation.data,
-						accessToken: payload.accessToken,
+						accessToken,
 						refreshToken: payload.refreshToken,
 					});
 
@@ -449,6 +488,7 @@ export class GoogleCalendarAPI {
 						operation: 'delete',
 						eventId: operation.data.eventId,
 					});
+					remember(result.token);
 				}
 			} catch (error) {
 				const errorMessage = error instanceof Error ? error.message : 'Unknown error';
@@ -477,7 +517,14 @@ export class GoogleCalendarAPI {
 	 * Refresh an expired access token
 	 */
 	private async refreshAccessToken(refreshToken: string): Promise<TokenResponse> {
-		const response = await fetch('https://oauth2.googleapis.com/token', {
+		if (!refreshToken) {
+			throw new GoogleCalendarError('The access token has expired and no refresh token was given. Ask the user to sign in again.', {
+				status: 401,
+				reason: 'missing_refresh_token',
+			});
+		}
+
+		const response = await this.fetch(TOKEN_URL, {
 			method: 'POST',
 			headers: {
 				'Content-Type': 'application/x-www-form-urlencoded',
@@ -490,10 +537,15 @@ export class GoogleCalendarAPI {
 			}),
 		});
 
-		const tokenData = await response.json();
+		const tokenData: any = await response.json().catch(() => null);
 
-		if (!response.ok) {
-			throw new Error('Failed to refresh access token');
+		if (!response.ok || !tokenData?.access_token) {
+			const why = tokenData?.error_description || tokenData?.error;
+			throw new GoogleCalendarError(`Failed to refresh access token${why ? `: ${why}` : ''}`, {
+				status: response.status,
+				reason: tokenData?.error,
+				details: tokenData,
+			});
 		}
 
 		return tokenData as TokenResponse;
@@ -511,7 +563,7 @@ export class GoogleCalendarAPI {
 	}): Promise<ApiResponse> {
 		let token: TokenResponse | undefined;
 
-		const fetchOptions: any = {
+		const fetchOptions: { method: string; headers: Record<string, string>; body?: string } = {
 			method: payload.method,
 			headers: {
 				Authorization: `Bearer ${payload.accessToken}`,
@@ -519,11 +571,11 @@ export class GoogleCalendarAPI {
 			},
 		};
 
-		if (payload.method === 'POST' || payload.method === 'PUT' || payload.data) {
+		if (payload.data !== undefined) {
 			fetchOptions.body = JSON.stringify(payload.data);
 		}
 
-		let response = await fetch(payload.apiUrl, fetchOptions);
+		let response = await this.fetch(payload.apiUrl, fetchOptions);
 
 		// Check if access token is expired and handle refreshing
 		if (response.status === 401) {
@@ -534,7 +586,7 @@ export class GoogleCalendarAPI {
 			fetchOptions.headers.Authorization = `Bearer ${token.access_token}`;
 
 			// Retry the API request with the refreshed token
-			response = await fetch(payload.apiUrl, fetchOptions);
+			response = await this.fetch(payload.apiUrl, fetchOptions);
 		}
 
 		// Handle response with status 204 (No Content) without trying to parse JSON
@@ -542,12 +594,18 @@ export class GoogleCalendarAPI {
 			return { event: null, token };
 		}
 
-		// Parse the JSON response for other successful responses
-		const responseData: any = response.ok ? await response.json() : null;
-
 		if (!response.ok) {
-			throw new Error(`API request failed with status ${response.status}`);
+			// Google explains itself in the body: { error: { code, message, errors: [{ reason }] } }
+			const body: any = await response.json().catch(() => null);
+			const said: string | undefined = body?.error?.message;
+			throw new GoogleCalendarError(`API request failed with status ${response.status}${said ? `: ${said}` : ''}`, {
+				status: response.status,
+				reason: body?.error?.errors?.[0]?.reason ?? body?.error?.status,
+				details: body,
+			});
 		}
+
+		const responseData: any = await response.json();
 
 		return {
 			event: responseData,

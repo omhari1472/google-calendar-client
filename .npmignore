@@ -12,3 +12,7 @@ coverage/
 .idea/
 .env
 *.tsbuildinfo
+test/
+.test-dist/
+tsconfig.test.json
+.github/

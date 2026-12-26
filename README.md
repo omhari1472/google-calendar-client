@@ -1,389 +1,199 @@
-# Google Calendar API Client
+# google-calendar-client
 
 [![npm version](https://img.shields.io/npm/v/google-calendar-client.svg)](https://www.npmjs.com/package/google-calendar-client)
+[![CI](https://github.com/omhari1472/google-calendar-client/actions/workflows/ci.yml/badge.svg)](https://github.com/omhari1472/google-calendar-client/actions/workflows/ci.yml)
 [![npm downloads](https://img.shields.io/npm/dm/google-calendar-client.svg)](https://www.npmjs.com/package/google-calendar-client)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.0-blue.svg)](https://www.typescriptlang.org/)
 
-A simple, type-safe TypeScript wrapper for Google Calendar API with automatic token refresh.
-
-## Features
-
-- ✅ Full CRUD operations (Create, Read, Update, Delete)
-- ✅ List and search events with advanced filters
-- ✅ Batch operations for multiple events
-- ✅ Automatic OAuth2 token refresh
-- ✅ Google Meet integration
-- ✅ TypeScript support
-- ✅ Zero dependencies
-
-## Installation
+A small, typed client for the Google Calendar API. It refreshes expired tokens for you, has no dependencies, and runs anywhere `fetch` does.
 
 ```bash
 npm install google-calendar-client
 ```
 
-## Quick Start
-
-### 1. Setup
-
-Get your Google OAuth credentials from [Google Cloud Console](https://console.cloud.google.com/):
-- Create a project
-- Enable Google Calendar API
-- Create OAuth 2.0 credentials
-
-### 2. Initialize
+## One minute to your first events
 
 ```typescript
 import { GoogleCalendarAPI } from 'google-calendar-client';
 
 const calendar = new GoogleCalendarAPI({
-  clientId: 'your-client-id.apps.googleusercontent.com',
-  clientSecret: 'your-client-secret',
-});
-```
-
-### 3. Authenticate User
-
-```typescript
-// Redirect user to Google OAuth
-const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({
-  client_id: 'your-client-id',
-  redirect_uri: 'http://localhost:3000/callback',
-  response_type: 'code',
-  scope: 'https://www.googleapis.com/auth/calendar',
-  access_type: 'offline',
-  prompt: 'consent',
-})}`;
-
-// After redirect, exchange code for tokens
-const tokens = await calendar.exchangeAuthCode({
-  code: 'code-from-redirect',
-  redirectUri: 'http://localhost:3000/callback',
+  clientId: process.env.GOOGLE_CLIENT_ID!,
+  clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
 });
 
-// Save these tokens
-const accessToken = tokens.access_token;
-const refreshToken = tokens.refresh_token;
-```
+// 1. Send the user here to approve access.
+const url = calendar.getAuthUrl({ redirectUri: 'https://your.app/callback' });
 
-### 4. Use the API
-
-```typescript
-// Create an event
-const event = await calendar.createEvent({
-  title: 'Team Meeting',
-  startEpoch: Math.floor(Date.now() / 1000) + 3600, // 1 hour from now
-  endEpoch: Math.floor(Date.now() / 1000) + 5400,   // 1.5 hours from now
-  accessToken,
-  refreshToken,
+// 2. Google redirects back with ?code=... Swap it for tokens and store them.
+const { access_token, refresh_token } = await calendar.exchangeAuthCode({
+  code,
+  redirectUri: 'https://your.app/callback',
 });
 
-console.log('Event created:', event.event.htmlLink);
-console.log('Meet link:', event.event.hangoutLink);
-```
-
-## Basic Usage
-
-### Create Event
-
-```typescript
-const result = await calendar.createEvent({
-  title: 'Product Demo',
-  description: 'Demo for new client',
-  startEpoch: 1698336000,
-  endEpoch: 1698339600,
-  timeZone: 'America/New_York',
-  location: 'Conference Room A',
-  attendees: [
-    { email: 'client@example.com' },
-    { email: 'sales@company.com' },
-  ],
-  accessToken,
-  refreshToken,
-});
-```
-
-### List Events
-
-```typescript
-const result = await calendar.listEvents({
-  accessToken,
-  refreshToken,
-  timeMin: Math.floor(Date.now() / 1000), // From now
-  timeMax: Math.floor(Date.now() / 1000) + 7 * 86400, // Next 7 days
-  maxResults: 50,
-  singleEvents: true, // Expand recurring events
+// 3. Use the calendar.
+const { events, token } = await calendar.listEvents({
+  accessToken: access_token,
+  refreshToken: refresh_token!,
+  timeMin: Math.floor(Date.now() / 1000),
+  maxResults: 10,
+  singleEvents: true,
   orderBy: 'startTime',
 });
 
-for (const event of result.events) {
-  console.log(`${event.summary} - ${event.start.dateTime}`);
-}
+// If the access token had expired, it was refreshed for you. Save the new one.
+if (token) await saveAccessToken(token.access_token);
 ```
 
-### Update Event
+## Why not `googleapis`?
+
+The official SDK covers every Google API, which makes it large and slow to install. If you only need Calendar, this is the smaller tool.
+
+| | `google-calendar-client` | `googleapis` |
+|---|---|---|
+| Dependencies | none | many |
+| Scope | Calendar events | every Google API |
+| Token refresh | automatic on a 401, new token returned to you | you wire up an OAuth client |
+| Runtime | Node.js 18+ and other runtimes with `fetch` | Node.js |
+| Times | plain epoch seconds | RFC 3339 strings |
+
+Use `googleapis` if you need other Google services, service accounts, or calendar ACLs and settings. This library covers events only.
+
+## What you can do
+
+| Method | What it does |
+|---|---|
+| `getAuthUrl` | Builds the Google sign-in URL |
+| `exchangeAuthCode` | Swaps the redirect `code` for access and refresh tokens |
+| `createEvent` | Creates an event, with a Google Meet link by default |
+| `getEvent` | Reads one event |
+| `listEvents` | Lists and searches events, with paging and sync tokens |
+| `updateEvent` | Changes only the fields you pass |
+| `deleteEvent` | Deletes an event |
+| `moveEvent` | Moves an event to another calendar |
+| `batchOperations` | Runs many creates, updates and deletes, and reports each result |
+
+Every method takes `accessToken` and `refreshToken`. Every method except `listEvents` returns `{ event, token }`, where `token` is set only when a refresh happened.
+
+### Create an event
+
+```typescript
+const start = Math.floor(Date.now() / 1000) + 3600;
+
+const { event } = await calendar.createEvent({
+  title: 'Design review',
+  startEpoch: start,
+  endEpoch: start + 1800,
+  timeZone: 'Asia/Kolkata',
+  attendees: [{ email: 'teammate@example.com' }],
+  accessToken,
+  refreshToken,
+});
+
+console.log(event.htmlLink, event.hangoutLink);
+```
+
+Defaults worth knowing: a Google Meet link is added, guests are emailed (`sendUpdates: 'all'`), and reminders are set to an email a day before and a pop-up ten minutes before. Pass `conferenceDataVersion: 0`, `sendUpdates: 'none'` or your own `reminders` to change any of these.
+
+### Update an event
 
 ```typescript
 await calendar.updateEvent({
-  eventId: 'event-id',
-  title: 'Updated Title',
-  startEpoch: 1698340000,
-  endEpoch: 1698343600,
+  eventId: event.id,
+  title: 'Design review (moved)',
+  startEpoch: start + 86400,
+  endEpoch: start + 86400 + 1800,
   accessToken,
   refreshToken,
 });
 ```
 
-### Delete Event
+Only the fields you pass are changed. Everything else on the event is left alone.
+
+### Use another calendar
+
+Events go to the user's primary calendar unless you say otherwise:
 
 ```typescript
-await calendar.deleteEvent({
-  eventId: 'event-id',
-  accessToken,
-  refreshToken,
-});
+await calendar.createEvent({ calendarId: 'team@group.calendar.google.com', /* ... */ });
 ```
 
-### Get Single Event
+`calendarId` works on `createEvent`, `getEvent`, `listEvents`, `updateEvent` and `deleteEvent`.
 
-```typescript
-const result = await calendar.getEvent({
-  eventId: 'event-id',
-  accessToken,
-  refreshToken,
-});
-
-console.log(result.event);
-```
-
-## Advanced Features
-
-### Batch Operations
-
-Create, update, or delete multiple events in one call:
+### Many changes at once
 
 ```typescript
 const result = await calendar.batchOperations({
   accessToken,
   refreshToken,
   operations: [
-    // Create events
-    {
-      type: 'create',
-      data: {
-        title: 'Event 1',
-        startEpoch: 1698336000,
-        endEpoch: 1698339600,
-      },
-    },
-    // Update events
-    {
-      type: 'update',
-      data: {
-        eventId: 'existing-id',
-        title: 'Updated Event',
-      },
-    },
-    // Delete events
-    {
-      type: 'delete',
-      data: {
-        eventId: 'old-event-id',
-      },
-    },
+    { type: 'create', data: { title: 'Kickoff', startEpoch: start, endEpoch: start + 3600 } },
+    { type: 'update', data: { eventId: 'abc123', title: 'Renamed' } },
+    { type: 'delete', data: { eventId: 'def456' } },
   ],
 });
 
-console.log(`Success: ${result.successCount}, Failed: ${result.failureCount}`);
+console.log(result.successCount, result.failureCount);
 ```
 
-### Recurring Events
+Operations run one after another. One failure does not stop the rest, and if the token is refreshed part-way, the remaining operations reuse the new one.
+
+### Recurring events and search
 
 ```typescript
 await calendar.createEvent({
-  title: 'Weekly Standup',
-  startEpoch: 1698336000,
-  endEpoch: 1698337800,
-  recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=10'],
+  title: 'Weekly sync',
+  startEpoch: start,
+  endEpoch: start + 1800,
+  recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=10'],
   accessToken,
   refreshToken,
 });
+
+const { events } = await calendar.listEvents({ q: 'sync', accessToken, refreshToken });
 ```
 
-### Search Events
+## Errors
+
+Failures throw a `GoogleCalendarError`. It is a normal `Error` with Google's status and reason attached.
 
 ```typescript
-const result = await calendar.listEvents({
-  accessToken,
-  refreshToken,
-  q: 'team meeting', // Search text
-  timeMin: Math.floor(Date.now() / 1000),
-});
-```
+import { GoogleCalendarError } from 'google-calendar-client';
 
-### Custom Event Properties
-
-```typescript
-await calendar.createEvent({
-  title: 'Client Meeting',
-  startEpoch: 1698336000,
-  endEpoch: 1698339600,
-  extendedProperties: {
-    private: {
-      clientId: '12345',
-      salesRep: 'john',
-    },
-  },
-  accessToken,
-  refreshToken,
-});
-```
-
-## Important Notes
-
-### Token Refresh
-
-The library automatically refreshes expired tokens. Always save the new token:
-
-```typescript
-const result = await calendar.createEvent({...});
-
-if (result.token) {
-  // Token was refreshed - save it!
-  accessToken = result.token.access_token;
-  refreshToken = result.token.refresh_token || refreshToken;
-  // Update your database
-}
-```
-
-### Timestamps
-
-Use **seconds**, not milliseconds:
-
-```typescript
-// ✅ Correct
-const startEpoch = Math.floor(Date.now() / 1000);
-
-// ❌ Wrong
-const startEpoch = Date.now();
-```
-
-### Error Handling
-
-```typescript
 try {
-  await calendar.createEvent({...});
+  await calendar.getEvent({ eventId, accessToken, refreshToken });
 } catch (error) {
-  console.error('Failed:', error.message);
+  if (error instanceof GoogleCalendarError) {
+    if (error.needsReauth) return redirectToSignIn(); // refresh token revoked or missing
+    if (error.status === 404) return null;            // no such event
+    if (error.status === 429) return retryLater();    // rate limited
+  }
+  throw error;
 }
 ```
 
-## API Methods
+| Property | Meaning |
+|---|---|
+| `status` | HTTP status from Google, for example `403` or `404` |
+| `reason` | Google's reason, for example `notFound`, `rateLimitExceeded`, `invalid_grant` |
+| `details` | The parsed error body |
+| `needsReauth` | `true` when the user has to sign in again |
 
-| Method | Description |
-|--------|-------------|
-| `exchangeAuthCode()` | Exchange OAuth code for tokens |
-| `createEvent()` | Create a new calendar event |
-| `updateEvent()` | Update an existing event |
-| `deleteEvent()` | Delete an event |
-| `getEvent()` | Get a single event |
-| `listEvents()` | List/search events with filters |
-| `moveEvent()` | Move event between calendars |
-| `batchOperations()` | Bulk create/update/delete |
+## Good to know
 
-## Type Definitions
-
-Full TypeScript support with comprehensive types. See [API_REFERENCE.md](./API_REFERENCE.md) for details.
-
-```typescript
-import type {
-  CalendarEvent,
-  CreateEventPayload,
-  ListEventsPayload,
-  BatchOperationsPayload,
-} from 'google-calendar-client';
-```
-
-## Examples
-
-### Complete App Example
-
-```typescript
-import { GoogleCalendarAPI } from 'google-calendar-client';
-
-class CalendarService {
-  private calendar: GoogleCalendarAPI;
-
-  constructor() {
-    this.calendar = new GoogleCalendarAPI({
-      clientId: process.env.GOOGLE_CLIENT_ID!,
-      clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
-    });
-  }
-
-  async createMeeting(data: {
-    title: string;
-    startTime: Date;
-    duration: number;
-    attendees: string[];
-  }) {
-    const tokens = await this.getTokens(); // Your token storage
-    const startEpoch = Math.floor(data.startTime.getTime() / 1000);
-    const endEpoch = startEpoch + data.duration * 60;
-
-    const result = await this.calendar.createEvent({
-      title: data.title,
-      startEpoch,
-      endEpoch,
-      attendees: data.attendees.map(email => ({ email })),
-      accessToken: tokens.accessToken,
-      refreshToken: tokens.refreshToken,
-    });
-
-    if (result.token) {
-      await this.saveTokens(result.token); // Update stored tokens
-    }
-
-    return {
-      eventId: result.event.id,
-      meetLink: result.event.hangoutLink,
-    };
-  }
-}
-```
-
-### Import from CSV
-
-```typescript
-const events = parseCSV('events.csv');
-
-const result = await calendar.batchOperations({
-  accessToken,
-  refreshToken,
-  operations: events.map(e => ({
-    type: 'create',
-    data: {
-      title: e.title,
-      startEpoch: parseDate(e.start),
-      endEpoch: parseDate(e.end),
-    },
-  })),
-});
-
-console.log(`Imported ${result.successCount} events`);
-```
+- **Times are epoch seconds**, not milliseconds. `Math.floor(Date.now() / 1000)` gives you now.
+- **Save refreshed tokens.** When a call returns `token`, store `token.access_token` or the next call will refresh again.
+- **Getting a refresh token.** Google only returns one when the sign-in URL asks for offline access with consent. `getAuthUrl` does this by default.
+- **Bring your own `fetch`.** Pass `fetch` in the config to route through a proxy or to stub the network in tests.
 
 ## Documentation
 
-- **[API_REFERENCE.md](./API_REFERENCE.md)** - Complete parameter reference and advanced options
-- **[GitHub](https://github.com/omhari1472/google-calendar-client)** - Source code and issues
+- [API reference](./API_REFERENCE.md) lists every option and type.
+- [Changelog](./CHANGELOG.md) lists what changed in each release.
+
+## Requirements
+
+Node.js 18 or newer, or any runtime with a global `fetch`. TypeScript types are included.
 
 ## License
 
 MIT
-
-## Support
-
-- 📖 Documentation: [API_REFERENCE.md](./API_REFERENCE.md)
-- 🐛 Issues: [GitHub Issues](https://github.com/omhari1472/google-calendar-client/issues)
